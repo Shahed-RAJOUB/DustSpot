@@ -1,11 +1,14 @@
-# SpotCheck AI — Skin Lesions vs. Dirt & Makeup (YOLO11)
+# SpotCheck AI — Skin Lesions vs. Dirt & Makeup (YOLO11 & Research Suite)
 
-**SpotCheck AI** is a Python + **Ultralytics YOLO11** (`yolo11n-cls.pt`) computer vision pipeline that classifies close-up photos of spots on skin into two categories:
+**SpotCheck AI** is a Python + **Ultralytics YOLO11** (`yolo11n-cls.pt`) and **PyTorch** (`MobileNetV3-Small`) computer vision pipeline and research suite that classifies close-up photos of spots on skin into two categories:
 
 | Internal Class | Presentation Verdict | Visual Meaning |
 | --- | --- | --- |
 | `lesion` | **Actual Skin Lesion!** | Biological changes growing *within* the skin (moles/nevi, pigmented spots, redness, bruises, scabs). |
 | `dirt_makeup` | **Dirt / Makeup!** | External substances sitting *on top of* the skin (soil, soot, eyeliner, mascara, lipstick, paint, ink, smudges). |
+
+**Team (Group of 3):** Chahed Rajoub, Lisa Schally, Maria Broufa
+**Full Submission Documents:** [Project Report (`REPORT.md`)](REPORT.md) · [Final Presentation Slides (`PRESENTATION.md`)](PRESENTATION.md)
 
 > **Medical Disclaimer:** SpotCheck AI is an educational demonstration project and **not** a medical device. An AI prediction never replaces a professional diagnosis — any unclear, new, or changing skin spot should always be evaluated by a dermatologist.
 
@@ -13,14 +16,60 @@
 
 ## Table of Contents
 
-1. [Project Structure](#project-structure)
-2. [How the Code Is Organized (`main.py`)](#how-the-code-is-organized-mainpy)
-3. [Dataset & Preprocessing](#dataset--preprocessing)
-4. [How YOLO11 Is Used](#how-yolo11-is-used)
-5. [How We Ran the Pipeline (Setup & Commands)](#how-we-ran-the-pipeline-setup--commands)
-6. [Validation, Confidence & Measured Results](#validation-confidence--measured-results)
-7. [Interactive Web Demo (Gradio)](#interactive-web-demo-gradio)
-8. [Camera Bias & Future Improvements](#camera-bias--future-improvements)
+1. [Research Questions (Group of 3)](#research-questions-group-of-3)
+2. [Ethics and Data Responsibility](#ethics-and-data-responsibility)
+3. [Project Structure](#project-structure)
+4. [How the Code Is Organized (`main.py`)](#how-the-code-is-organized-mainpy)
+5. [Dataset, Privacy Audit & Preprocessing](#dataset-privacy-audit--preprocessing)
+6. [How YOLO11 & Transfer Learning Are Used](#how-yolo11--transfer-learning-are-used)
+7. [How We Ran the Pipeline & Research Suite](#how-we-ran-the-pipeline--research-suite)
+8. [Baseline Validation & Research Results (RQ1–RQ3)](#baseline-validation--research-results-rq1rq3)
+9. [Interactive Web Demo (Gradio)](#interactive-web-demo-gradio)
+10. [Limitations & Future Improvements](#limitations--future-improvements)
+
+---
+
+## Research Questions (Group of 3)
+
+To move beyond a single train/validation split and scientifically evaluate generalization, bias, and clinical error costs, our three-person team formulated and experimentally investigated **three ML research questions**:
+
+| ID | Owner | Research Question | Pre-Defined Primary Metrics |
+| --- | --- | --- | --- |
+| **RQ1** | Chahed Rajoub | *How reliably can pretrained lightweight CNNs distinguish biological skin lesions from surface dirt/makeup under **Stratified 5-Fold Cross-Validation**, and how does `YOLO11n-cls` (1.53M params) compare against `MobileNetV3-Small` (2.54M params)?* | Lesion Recall (Sensitivity), F2-Score, Accuracy, ROC-AUC, PR-AUC, CPU Latency (Mean ± Std) |
+| **RQ2** | Lisa Schally | *To what extent does the model rely on **camera/domain shortcuts** (ISIC `600×450` dermatoscope vs. smartphone photos) rather than visual skin/surface texture, and does domain-harmonized preprocessing improve robustness across 6 controlled perturbations?* | F2-Score, Lesion Recall, ROC-AUC, and ECE across `clean`, `450px+JPEG`, `blur`, `low-light`, `grayscale`, `60% crop` |
+| **RQ3** | Maria Broufa | *Because missing a real lesion (**False Negative**) is far more severe than flagging a smudge (**False Positive**), how well calibrated are softmax probabilities (**ECE**), and how effectively does tuning the decision threshold $\tau$ on $P(\text{lesion})$ reduce clinical risk?* | False Negative Rate (FNR), Lesion Recall, Precision, F2-Score, ECE, Asymmetric Risk Cost ($5\cdot\text{FN} + 1\cdot\text{FP}$) |
+
+---
+
+## Ethics and Data Responsibility
+
+Because skin imagery touches health and privacy concerns, we critically evaluated our dataset and modeling workflow across all five ethical pillars (see [REPORT.md](REPORT.md#4-ethics-and-data-responsibility) for the complete academic write-up):
+
+### 1. Provenance and Permission
+- **Skin Lesion Images (`lesion`, $n = 196$):** Sourced from the public **ISIC Archive / HAM10000** dermatoscopic dataset (`ISIC_0025xxx`, `600×450` RGB, Tschandl et al., *Scientific Data*, 2018), released under **CC-BY-NC 4.0** for non-commercial academic research. Patient consent and ethics approvals were obtained by the originating clinical institutions prior to de-identified publication.
+- **Dirt & Makeup Images (`dirt_makeup`, $n = 178$):** Self-collected by our team members on small, non-identifying patches of skin (hands/arms) with explicit, voluntary **informed consent** restricted strictly to this university course project.
+
+### 2. Data Protection and Anonymization
+- **Sensitive Data (GDPR Art. 9):** Skin lesion photographs constitute health-related data, and close-up smartphone images can risk re-identification if faces, tattoos, jewelry, backgrounds, or raw metadata are exposed.
+- **Automated EXIF Privacy Audit (`python main.py check`):** We audited all 374 raw images without exposing private tag values: **80 / 374 raw images** (all direct `IMG_*` smartphone captures) contain non-GPS EXIF tags (camera model, orientation, timestamps), while **0 / 374** contain GPS tags (`ISIC_*` and `WhatsApp` files have `0` EXIF tags).
+- **Mitigations Implemented:** Close-up framing without identifying personal features; **100% automatic EXIF stripping** in `prepare_training_data()` and `save_annotated_image()`; strict `.gitignore` exclusion of `data/`, `runs/`, and `*.pt` weights; **100% local CPU processing**.
+
+### 3. Bias and Representativeness
+- **Skin-Tone & Demographic Bias:** ISIC/HAM10000 (Austrian/Australian clinical cohorts) and our student-collected photos strongly overrepresent lighter skin tones (**Fitzpatrick I–III**), leaving darker skin tones (**Fitzpatrick IV–VI**) and older/diverse age groups underrepresented.
+- **Camera / Domain Bias:** `lesion` images are clinical `600×450` polarized dermatoscope captures, while `dirt_makeup` images are smartphone (`IMG_*`) and `WhatsApp`-compressed captures (`WhatsApp` appears only in `train/`).
+- **Label Origin Bias:** ISIC labels reflect clinical/histopathological evaluation; `dirt_makeup` labels reflect controlled self-application of everyday cosmetics/soil (excluding complex SFX prosthetics or scabs).
+- **Strategies Implemented:** 50/50 class balance, strong HSV/geometric/erasing augmentations, Stratified 5-Fold CV (RQ1), and systematic 6-condition perturbation stress testing & harmonized retraining (RQ2).
+
+### 4. Consequences of Errors & Metric Alignment
+- **False Negative (`lesion` → predicted `dirt_makeup`) — Most Severe:** Gives false reassurance that a real biological skin change is merely washable dirt, risking delayed dermatological evaluation.
+- **False Positive (`dirt_makeup` → predicted `lesion`) — Low Severity:** Triggers a harmless check resolved immediately by washing with soap/water or consulting a doctor if persistent.
+- **Metric Reflection:** Accuracy alone treats both errors equally. We therefore prioritize **Lesion Recall (Sensitivity)**, **F2-Score** (weighting Recall 2× Precision), **False Negative Rate (FNR)**, and an **Asymmetric Clinical Risk Cost** ($5\cdot\text{FN} + 1\cdot\text{FP}$), optimized via threshold tuning in RQ3.
+
+### 5. Responsible Use & AI-Tool ("Vibe Coding") Governance
+- **Intended Purpose:** Educational research prototype and conceptual image-quality pre-filter (flagging contaminated/marked photos before clinical pipelines).
+- **Strictly NOT Intended For:** Medical diagnosis, skin cancer screening, or replacing a dermatologist (not a certified EU MDR medical device).
+- **Transparent Boundaries:** Small dataset ($n=374$), limited skin-tone diversity, sensitivity to blur and color loss (proven in RQ2), and non-zero risk of high-confidence failures (proven in RQ3 with `ISIC_0025584.jpg`).
+- **AI-Tool Compliance:** AI coding tools were used solely for code structure, evaluation scaffolding, and documentation. **Zero raw images, personal photos, or sensitive data excerpts** were uploaded to external AI tools, and every team member can explain and defend all code, metrics, and results.
 
 ---
 
@@ -28,298 +77,193 @@
 
 ```text
 DustSpot/
-├── main.py                                # Full end-to-end SpotCheck AI CLI & Gradio app
+├── main.py                                # Full CLI pipeline, Gradio demo & RQ1-RQ3 research suite
+├── REPORT.md                              # Written academic project report (RQs, Ethics, Methods, Results)
+├── PRESENTATION.md                        # Slide-by-slide final presentation deck with speaker notes
+├── README.md                              # Project documentation (this file)
 ├── requirements.txt                       # Python dependencies (ultralytics, gradio, pillow)
 ├── instructions.md                        # Quick-reference run commands
 ├── .gitignore                             # Excludes data/, runs/, weights (*.pt), .venv/, .idea/
-├── README.md                              # Project documentation (this file)
-├── Skin Lesions vs. Dirt & Makeup.pdf     # Project presentation & plan
-├── docs/                                  # Screenshots of the interactive Gradio demo
-│   ├── demo_home.png
-│   ├── demo_upload.png
-│   ├── demo_upload_dirt.png
-│   ├── demo_pred_dirt_eyeliner.png
-│   ├── demo_pred_lesion_brown.png
-│   ├── demo_pred_lesion_pink.png
-│   ├── demo_results.png
-│   └── demo_history_4runs.png
+├── Skin Lesions vs. Dirt & Makeup.pdf     # Initial project concept pitch deck
+├── docs/                                  # Demo screenshots & exported research SVG plots
+│   ├── rq1_model_comparison.svg           # RQ1: 5-Fold CV YOLO11n-cls vs. MobileNetV3-Small
+│   ├── rq2_domain_bias.svg                # RQ2: 6-condition perturbation stress test
+│   ├── rq3_threshold_tradeoff.svg         # RQ3: Recall/Precision/F2/FNR/FPR threshold curves
+│   ├── demo_home.png                      # Gradio landing page with Safety Threshold τ slider
+│   ├── demo_pred_dirt.png                 # Live prediction: Dirt / Makeup! (99.7%, τ = 0.30)
+│   ├── demo_pred_lesion.png               # Live prediction: Actual Skin Lesion! (98.2%, τ = 0.10)
+│   └── demo_history.png                   # Browser run history comparing live predictions
 ├── data/                                  # Local dataset (gitignored)
-│   ├── train/
-│   │   ├── dirt_makeup/                   # 126 training images
-│   │   └── lesion/                        # 126 training images
-│   ├── val/
-│   │   ├── dirt_makeup/                   # 32 validation images
-│   │   └── lesion/                        # 32 validation images
-│   └── test/                              # 58 unsorted blind-test images
+│   ├── train/ (dirt_makeup: 126, lesion: 126)
+│   ├── val/   (dirt_makeup: 32,  lesion: 32)
+│   └── test/  (58 unsorted held-out images: 38 ISIC, 20 IMG)
 └── runs/                                  # Generated artifacts (gitignored)
-    ├── prepared_data/                     # Non-destructive <=384px EXIF-corrected training copy
-    ├── classify/spotcheck/                # Weights (best.pt, last.pt), results.csv, plots
-    └── blind_test/                        # Labeled blind-test images & predictions.csv
+    ├── prepared_data/                     # EXIF-stripped <=384px training copy
+    ├── classify/spotcheck/                # Standard YOLO11n-cls weights & plots
+    ├── classify/spotcheck_harmonized/     # Domain-harmonized YOLO11n-cls weights
+    ├── blind_test/                        # Labeled held-out test images & predictions.csv
+    └── research/                          # RQ1-RQ3 JSON, CSV, OOF predictions & SVG charts
 ```
 
 ---
 
 ## How the Code Is Organized (`main.py`)
 
-Everything lives in a single, cleanly commented script (`main.py`) structured into 8 sections:
+Everything lives in a single, cleanly commented script ([main.py](main.py)) structured into 12 sections (zero `sklearn`/`matplotlib` dependencies required):
 
 | Section | Functions | Purpose |
 | --- | --- | --- |
-| **1. Configuration** | Constants (`DATA_DIR`, `VERDICT_MAP`, `VERDICT_COLORS`, `MEDICAL_DISCLAIMER`) | Centralizes paths, default YOLO11 model (`yolo11n-cls.pt`), banner colors, and class-to-verdict mapping. |
-| **2. Shared Helpers** | `get_device`, `iter_images`, `save_annotated_image`, `load_yolo_model`, `prepare_training_data` | Auto-selects GPU or CPU, normalizes EXIF orientation, renders colored review banners, and maintains the fast resized training copy. |
-| **3. Step 1 — Data Audit** | `check_dataset` | Opens and verifies every image across `train/`, `val/`, and `test/`, checks class balance, split ratio, extensions, and resolution ranges. |
-| **4. Step 2 — Training** | `train_model` | Fine-tunes pretrained `yolo11n-cls.pt` with transfer learning, lighting/geometric augmentations, RAM caching, and early stopping. |
-| **5. Step 3 — Validation** | `evaluate_model` | Runs Ultralytics validation plus a per-image pass over `data/val/`, prints confusion matrix + Precision/Recall/F1, and saves misclassified samples. |
-| **6. Step 4 — Blind Test** | `predict_blind_test` | Predicts every unsorted image in `data/test/`, saves labeled copies to `runs/blind_test/labeled/`, and exports `runs/blind_test/predictions.csv`. |
-| **7. Step 5 — Web Demo** | `build_demo_interface`, `launch_demo` | Launches a local Gradio upload app that returns the instant verdict, probability breakdown, next-step guidance, and medical disclaimer. |
-| **8. CLI Entrypoint** | `build_arg_parser`, `main` | Exposes subcommands `check`, `train`, `eval`, `predict`, `demo`, and `all` (default when running `python main.py` with no arguments). |
+| **1. Configuration** | Constants (`DATA_DIR`, `VERDICT_MAP`, `FN_RISK_WEIGHT`, `MEDICAL_DISCLAIMER`) | Centralizes paths, class verdicts, clinical risk weights ($5\times\text{FN}$), and disclaimer. |
+| **2. Helpers & Metrics Engine** | `compute_binary_metrics`, `compute_roc_auc`, `compute_pr_auc`, `compute_ece`, `prepare_training_data` | Pure-NumPy clinical metrics (Recall, F2, ROC-AUC, PR-AUC, ECE) + EXIF-stripping preprocessing. |
+| **3. SVG Plotters** | `save_grouped_bar_svg`, `save_threshold_curve_svg` | Generates publication-ready vector charts for RQ1, RQ2, and RQ3 with zero external plotting deps. |
+| **4. Step 1 — Audit** | `check_dataset` | Checks readability, class balance, resolution, acquisition subgroups (`ISIC`/`IMG`/`WhatsApp`), and EXIF/GPS privacy counts. |
+| **5. Step 2 — Train** | `train_model` | Fine-tunes pretrained `yolo11n-cls.pt` with transfer learning, HSV/geometric augmentations, RAM caching, and early stopping. |
+| **6. Step 3 — Eval** | `evaluate_model` | Evaluates on `data/val/` with confusion matrix, Recall, F2, ROC-AUC, PR-AUC, ECE, and saves misclassified samples. |
+| **7. Step 4 — Blind Test** | `predict_blind_test` | Predicts `data/test/` using a configurable `--lesion-threshold`, saving labeled images and `predictions.csv`. |
+| **8. Step 5 — Web Demo** | `build_demo_interface`, `launch_demo` | Interactive Gradio UI with live **Safety Threshold $\tau$ slider**, probability bars, and medical disclaimer. |
+| **9. Research RQ1** | `run_rq1_cv_comparison` | Runs Stratified 5-Fold CV ($n=316$) comparing `YOLO11n-cls` vs. `MobileNetV3-Small` + CPU latency. |
+| **10. Research RQ2** | `run_rq2_bias_stress_test` | Trains domain-harmonized `YOLO11n-cls` and stress-tests standard vs. harmonized models across 6 perturbations. |
+| **11. Research RQ3** | `run_rq3_threshold_calibration` | Sweeps $\tau \in [0.05, 0.95]$, computes ECE calibration & asymmetric clinical risk, and logs edge cases. |
+| **12. CLI Entrypoint** | `build_arg_parser`, `main` | Exposes `check`, `train`, `eval`, `predict`, `demo`, `rq1`, `rq2`, `rq3`, `research`, and `all`. |
 
 ---
 
-## Dataset & Preprocessing
+## Dataset, Privacy Audit & Preprocessing
 
-### Dataset Audit Summary
+### Dataset Audit Summary (`python main.py check`)
 
-| Split | Class | Images | File Formats | Resolution Range |
-| --- | --- | ---: | --- | --- |
-| `train` | `dirt_makeup` | 126 | 98 `.jpeg`, 28 `.jpg` | `1496×1496` .. `5712×4284` |
-| `train` | `lesion` | 126 | 126 `.jpg` | `600×450` |
-| `val` | `dirt_makeup` | 32 | 32 `.jpg` | `2736×3648` .. `5120×3840` |
-| `val` | `lesion` | 32 | 32 `.jpg` | `600×450` |
-| `test` | *(unsorted blind)* | 58 | 58 `.jpg` | `600×450` .. `5120×3840` |
+| Split | Class | Images | File Formats | Resolution Range | Acquisition Sources | Raw EXIF (GPS) |
+| --- | --- | ---: | --- | --- | --- | ---: |
+| `train` | `dirt_makeup` | 126 | 98 `.jpeg`, 28 `.jpg` | `1496×1496` .. `5712×4284` | `IMG` (68), `WhatsApp` (58) | 28 / 126 (0 GPS) |
+| `train` | `lesion` | 126 | 126 `.jpg` | `600×450` | `ISIC` (126) | 0 / 126 (0 GPS) |
+| `val` | `dirt_makeup` | 32 | 32 `.jpg` | `2736×3648` .. `5120×3840` | `IMG` (32) | 32 / 32 (0 GPS) |
+| `val` | `lesion` | 32 | 32 `.jpg` | `600×450` | `ISIC` (32) | 0 / 32 (0 GPS) |
+| `test` | *(held-out blind)* | 58 | 58 `.jpg` | `600×450` .. `5120×3840` | `ISIC` (38), `IMG` (20) | 20 / 58 (0 GPS) |
 
-- **Train / Validation Split:** `252` train / `64` val (**79.7% / 20.3%**), perfectly balanced 50/50 between `dirt_makeup` and `lesion`.
-- **Integrity:** All 374 images verified readable with zero corrupted files.
-
-### Fast Non-Destructive Preprocessing (`prepare_training_data`)
-
-Many smartphone photos in `dirt_makeup` are ~24 megapixels (`5712×4284`). Decoding and resizing 24 MP JPEGs on a laptop CPU during every epoch initially took ~45–50 seconds per epoch.
-
-To solve this without touching the original dataset:
-- `prepare_training_data()` builds an exact **1-to-1** copy of `data/train` and `data/val` inside `runs/prepared_data/`, preserving the exact counts (**252 train / 64 val**).
-- Each image is EXIF-transposed (so portrait smartphone photos are upright) and scaled down to `max_side=384px` — still well above YOLO11's `224×224` input size.
-- Destination filenames include the original extension tag (`<stem>__<ext>.jpg`) to prevent collisions between `.jpg` and `.jpeg` files.
-- If photos are later added, modified, or deleted in `data/`, stale files and Ultralytics `.cache` files inside `runs/prepared_data/` are automatically cleaned up.
-- This reduced CPU training speed from **~50s/epoch → ~14–18s/epoch** and validation from **~10s → ~1.5s** (can be bypassed anytime with `--no-resize`).
+- **Train / Validation Split:** `252` train / `64` val (**79.7% / 20.3%**), balanced 50/50 (`316` pooled images for 5-Fold CV).
+- **Integrity & Privacy:** All 374 images verified readable (`0` corrupted). `prepare_training_data()` creates an EXIF-oriented, `≤ 384px` working copy in `runs/prepared_data/` with **100% of EXIF metadata stripped**, speeding up CPU training by ~3× (`~50s/epoch → ~14–18s/epoch`).
 
 ---
 
-## How YOLO11 Is Used
+## How YOLO11 & Transfer Learning Are Used
 
-SpotCheck AI uses **Ultralytics YOLO11 Image Classification** (`yolo11n-cls.pt`) rather than object detection because each input photo is a close-up of a single skin spot requiring a whole-image binary classification verdict.
-
-### Transfer Learning Architecture
-
-- **Pretrained Backbone:** `yolo11n-cls.pt` (Nano classification variant: **86 layers**, **1,533,666 parameters**, **3.3 GFLOPs**; fused/stripped `best.pt` is only **3.2 MB**).
-- **Head Replacement:** Ultralytics automatically replaces the pretrained classifier head with a 2-class output layer (`nc=2`: `dirt_makeup`, `lesion`) and transfers **234 / 236** pretrained weight tensors from ImageNet.
-- **Why Transfer Learning:** The backbone already recognizes fine textures, edges, specular highlights, and color gradients from ImageNet; fine-tuning adapts those visual features specifically to distinguish surface artifacts from biological skin lesions.
-
-### Training Hyperparameters & Augmentations
-
-| Setting | Value | Reason |
-| --- | --- | --- |
-| `model` | `yolo11n-cls.pt` | Lightweight enough for fast CPU training and ~11 ms CPU inference. |
-| `imgsz` | `224` | Standard classification resolution balancing pore/edge detail and speed. |
-| `epochs` / `patience` | `15` / `6` | Early stopping halts training once validation stops improving. |
-| `batch` | `16` | Stable gradient updates on 252 training images (16 iterations/epoch). |
-| `optimizer` | `auto` → `AdamW(lr=0.001667, momentum=0.9)` | Automatically tuned by Ultralytics for classification fine-tuning. |
-| `cache` | `"ram"` | Keeps resized training images in RAM for fast CPU epochs. |
-| `hsv_h / hsv_s / hsv_v` | `0.02 / 0.40 / 0.40` | Random hue/saturation/brightness shifts to reduce camera & lighting shortcuts. |
-| `degrees`, `fliplr`, `flipud` | `15.0°`, `0.50`, `0.50` | Makes predictions invariant to photo angle and orientation. |
-| `erasing` | `0.20` | Random erasing prevents over-reliance on a single image region. |
-| `seed` | `42` | Reproducible training runs. |
+- **Primary Backbone — `yolo11n-cls.pt`:** Nano classification CNN (**86 layers**, **1,533,666 trainable parameters** / 1,528,586 fused, **3.2 GFLOPs**, **3.2 MB** `best.pt`), transferring 234/236 ImageNet weight tensors into a 2-class classifier head.
+- **Comparator Backbone (RQ1) — `MobileNetV3-Small`:** Pretrained TorchVision ImageNet model (**2,542,856 parameters**) with replaced 2-class linear head, trained with `AdamW(lr=1e-3)`, `CrossEntropyLoss`, and matching geometric/color augmentations on the identical 5 folds.
+- **Core Augmentations:** `hsv_h=0.02`, `hsv_s=0.40`, `hsv_v=0.40`, `degrees=15.0`, `fliplr=0.50`, `flipud=0.50`, `erasing=0.20`, fixed `seed=42`.
 
 ---
 
-## How We Ran the Pipeline (Setup & Commands)
+## How We Ran the Pipeline & Research Suite
 
-### 1. Environment & Dependency Installation
-
-Our laptop runs **Linux + Python 3.14.4** on an **Intel Core i7-8550U CPU (8 threads, 22 GB RAM, no NVIDIA GPU)**. To avoid downloading ~3–4 GB of unused CUDA packages, we installed CPU-only PyTorch first, then the remaining dependencies:
+### 1. Environment Setup (CPU Laptop: Linux, Python 3.14.4, Intel Core i7-8550U)
 
 ```bash
-# 1. Create virtual environment (if not already present)
 python3 -m venv .venv
-
-# 2. Install CPU-only PyTorch & TorchVision (skip if using an NVIDIA CUDA GPU)
 .venv/bin/pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-
-# 3. Install Ultralytics YOLO11, Gradio, and Pillow
 .venv/bin/pip install -r requirements.txt
 ```
 
-### 2. Running the Full Pipeline
-
-Running `all` executes Steps 1 through 4 in sequence (`check` → `train` → `eval` → `predict`):
+### 2. Core Pipeline Commands
 
 ```bash
-# Full pipeline (also the default when clicking Run in PyCharm)
+# Run Steps 1-4 in sequence (check -> train -> eval -> predict)
 .venv/bin/python main.py all
+
+# Or individual stages:
+.venv/bin/python main.py check
+.venv/bin/python main.py train --epochs 15 --patience 6 --imgsz 224
+.venv/bin/python main.py eval --weights runs/classify/spotcheck/weights/best.pt --lesion-threshold 0.35
+.venv/bin/python main.py predict --source data/test --lesion-threshold 0.35
+
+# Launch Gradio web demo in Safety-First mode (http://127.0.0.1:7860)
+.venv/bin/python main.py demo --lesion-threshold 0.35
 ```
 
-### 3. Running Individual Stages
+### 3. Research Suite Commands (RQ1, RQ2, RQ3)
 
 ```bash
-# Step 1: Audit dataset folders, image readability, counts, and resolutions
-.venv/bin/python main.py check
+# Run all 3 research questions and export SVG charts to docs/
+.venv/bin/python main.py research --folds 5 --cv-epochs 6 --rq2-epochs 10
 
-# Step 2: Fine-tune YOLO11 (customizable epochs, patience, image size, device)
-.venv/bin/python main.py train --epochs 15 --patience 6 --imgsz 224
-
-# Step 3: Evaluate on data/val/ and export any misclassified images
-.venv/bin/python main.py eval --weights runs/classify/spotcheck/weights/best.pt
-
-# Step 4: Run blind predictions on unsorted data/test/ (or a single photo)
-.venv/bin/python main.py predict --source data/test --output runs/blind_test
-
-# Step 5: Launch the interactive Gradio web demo (default: http://127.0.0.1:7860)
-.venv/bin/python main.py demo --weights runs/classify/spotcheck/weights/best.pt
+# Or run each research question individually:
+.venv/bin/python main.py rq1 --folds 5 --epochs 6
+.venv/bin/python main.py rq2 --epochs 10
+.venv/bin/python main.py rq3
 ```
-
-Useful optional flags:
-- `--device cpu` or `--device 0` — force CPU or GPU (default: `auto`).
-- `--no-resize` — train directly on raw unresized images in `data/`.
-- `--no-cache` — disable RAM image caching.
-- `--share` (with `demo`) — generate a temporary public Gradio share URL.
-- `--launch-demo` (with `all`) — automatically open the Gradio app right after blind prediction finishes.
 
 ---
 
-## Validation, Confidence & Measured Results
+## Baseline Validation & Research Results (RQ1–RQ3)
 
-### Training Progression (CPU Run)
+### Baseline 80/20 Validation (`data/val/`, $n = 64$)
 
-Executed on **Intel Core i7-8550U CPU** (`torch 2.16.0+cpu`, `ultralytics 8.4.265`):
+Trained in ~2.4 minutes on CPU (best checkpoint at Epoch 2, early stopping at Epoch 8):
+- **Accuracy:** `100.00% (64/64)` · **Lesion Recall:** `100.00%` · **Precision:** `100.00%` · **F2-Score:** `100.00%` · **ROC-AUC:** `1.0000` · **ECE:** `0.0146` (`0` misclassifications).
 
-| Epoch | Elapsed Time | Train Loss | Val Loss | Val Top-1 Acc |
-| ---: | ---: | ---: | ---: | ---: |
-| 1 | 20.7 s | 0.5503 | 0.1125 | 98.44% |
-| **2 (best)** | **33.0 s** | **0.1403** | **0.0087** | **100.00%** |
-| 3 | 54.5 s | 0.1371 | 0.0109 | 100.00% |
-| 4 | 70.6 s | 0.1338 | 0.0641 | 98.44% |
-| 5 | 90.7 s | 0.0960 | 0.0344 | 98.44% |
-| 6 | 110.7 s | 0.1226 | 0.0129 | 100.00% |
-| 7 | 123.7 s | 0.1609 | 0.0242 | 98.44% |
-| 8 | 145.4 s | 0.0933 | 0.0349 | 98.44% |
+### RQ1: Stratified 5-Fold Cross-Validation & Backbone Comparison ($n = 316$)
 
-- **Early Stopping:** Triggered after epoch 8 (6 epochs with no improvement over epoch 2).
-- **Total Training Time:** `0.040 hours` (~2.4 minutes) on CPU.
-- **Best Checkpoint Saved:** `runs/classify/spotcheck/weights/best.pt` (3.2 MB).
+![RQ1 Stratified 5-Fold Cross-Validation](docs/rq1_model_comparison.svg)
 
-### Validation Strategy & Metrics (`eval`)
+| Model | Params | Accuracy (%) | Lesion Recall (%) | Lesion Precision (%) | F2-Score (%) | ROC-AUC | ECE | CPU Latency | OOF Risk Cost ($5\text{FN}+\text{FP}$) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **YOLO11n-cls** | **1.53M** | **99.38 ± 1.40** | **99.38 ± 1.40** | **99.38 ± 1.40** | **99.38 ± 1.40** | **0.9988** | **0.0106** | **37.9 ms** | **6.0** (`1 FN, 1 FP`) |
+| MobileNetV3-Small | 2.54M | 97.44 ± 3.34 | 95.52 ± 5.38 | 99.29 ± 1.60 | 96.23 ± 4.65 | 0.9967 | 0.0248 | 40.4 ms | 36.0 (`7 FN, 1 FP`) |
 
-Validation uses two complementary checks on the untouched `data/val/` split (64 images: 32 `dirt_makeup`, 32 `lesion`):
+**Key Finding:** `YOLO11n-cls` outperforms `MobileNetV3-Small` by **+3.86 pp in Lesion Recall** and cuts clinical risk cost by **6×** while using **39.7% fewer parameters**.
 
-1. **Ultralytics Official Validation (`model.val(split="val")`)**: Evaluates Top-1 accuracy and writes `confusion_matrix.svg`, `confusion_matrix_normalized.svg`, and `results.svg`.
-2. **Per-Image EXIF-Corrected Audit (`evaluate_model`)**: Runs `model.predict()` on every original validation image, computes the exact confusion matrix plus per-class **Precision**, **Recall**, and **F1**, and saves any misclassified images with `TRUE` vs. `PRED` banners into `runs/classify/spotcheck/misclassified/` for visual error analysis.
+### RQ2: Camera/Domain Bias & Perturbation Stress Test (Held-Out Test, $n = 58$)
 
-**Measured Validation Results (`best.pt`):**
+![RQ2 Domain Bias Stress Test](docs/rq2_domain_bias.svg)
 
-- **Top-1 Validation Accuracy:** **100.00% (64 / 64)**
-- **Inference Speed (CPU):** **~11.3 ms per image**
-- **Misclassifications:** `0`
+| Condition | Std YOLO11n Acc / Recall / F2 | Harm. YOLO11n Acc / Recall / F2 | Std / Harm ROC-AUC | Errors (Std / Harm) |
+| --- | --- | --- | --- | --- |
+| **Clean (Baseline)** | 96.6% / 94.7% / 95.7% | 96.6% / 94.7% / 95.7% | 0.990 / **0.991** | 2 FN / 2 FN (`0 FP`) |
+| **450px + JPEG Q55** | 94.8% / 92.1% / 93.6% | 94.8% / 92.1% / 93.6% | 0.984 / **0.992** | 3 FN / 3 FN (`0 FP`) |
+| **60% Center Crop** | 93.1% / 89.5% / 91.4% | 93.1% / 89.5% / 91.4% | 0.978 / **0.995** | 4 FN / 4 FN (`0 FP`) |
+| **Dim Warm Lighting** | **93.1% / 89.5% / 91.4%** | 46.6% / 18.4% / 22.0% | **0.961** / 0.900 | 4 FN / 31 FN (`0 FP`) |
+| **Out-of-Focus Blur ($r=2.5$)** | **79.3% / 68.4% / 73.0%** | 48.3% / 21.1% / 25.0% | **0.942** / 0.870 | 12 FN / 30 FN (`0 FP`) |
+| **Grayscale (No Color)** | 50.0% / 23.7% / 28.0% | **53.4% / 28.9% / 33.7%** | 0.838 / **0.901** | 29 FN / 27 FN (`0 FP`) |
 
-| True \ Predicted | `dirt_makeup` | `lesion` | Precision | Recall | F1 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| `dirt_makeup` | **32** | 0 | 100.0% | 100.0% | 100.0% |
-| `lesion` | 0 | **32** | 100.0% | 100.0% | 100.0% |
+**Key Finding:** The model is robust to resolution downsampling and tight center cropping (not merely learning dermatoscope corners), but **strongly relies on color/illumination signatures** (grayscale collapses Lesion Recall to `23.7%`, with 100% of errors across all stress tests being False Negatives). Naïve preprocessing harmonization improved ranking (`ROC-AUC`) on cropped/compressed/grayscale inputs, but triggered early stopping at Epoch 1 and became miscalibrated under blur/dim lighting—confirming that **collecting real smartphone lesion photos** is essential to truly close the domain gap.
 
-### How Confidence Is Calculated
+### RQ3: Asymmetric Error Costs, Calibration (ECE) & Threshold Optimization ($n = 58$)
 
-When YOLO11 classifies an image:
-1. The image is EXIF-corrected, converted to RGB, and resized/cropped to `224×224`.
-2. The `Classify` head outputs raw logits $z = (z_{\text{dirt\_makeup}}, z_{\text{lesion}})$.
-3. Softmax converts those logits into normalized class probabilities summing to 1:
+![RQ3 Decision Threshold Trade-Off](docs/rq3_threshold_tradeoff.svg)
 
-$$P(\text{class } i) = \frac{e^{z_i}}{\sum_j e^{z_j}}$$
+| Setting | Lesion Recall | Lesion Precision | F2-Score | FN / FP | Risk Cost ($5\text{FN}+\text{FP}$) |
+| --- | ---: | ---: | ---: | :---: | ---: |
+| **Default ($\tau = 0.50$)** | 94.74% | 100.00% | 95.74% | `2 / 0` | `10.0` |
+| **Optimal Safety ($\tau^* = 0.35$)** | **97.37%** | **100.00%** | **97.88%** | **`1 / 0`** | **`5.0` (-50%)** |
+| Aggressive ($\tau = 0.05$) | 97.37% | 92.50% | 96.35% | `1 / 3` | `8.0` |
 
-4. In `main.py`, Ultralytics exposes:
-   - `result.probs.data` — both probabilities (`prob_lesion` and `prob_dirt_makeup`).
-   - `result.probs.top1` — index of the highest-probability class (`argmax`).
-   - `result.probs.top1conf` — the **confidence score** for the winning class, displayed as a percentage (e.g., `97.9%`).
-
-> **Important Note on Confidence:** Softmax confidence measures how strongly the model favors one class *relative to the training data distribution* — it is **not** a calibrated medical probability. A borderline score (like `58% / 42%`) clearly signals uncertainty, but even a `99%` prediction can be wrong on out-of-distribution photos.
-
-### Blind Test Results (`predict` on `data/test/`)
-
-The blind test folder contains **58 unsorted images** (`20` smartphone `IMG_*` dirt/makeup photos and `38` `ISIC_*` skin lesion photos). Running `python main.py predict` generated annotated review copies in `runs/blind_test/labeled/` and full per-image probabilities in `runs/blind_test/predictions.csv`:
-
-| Predicted Class | Verdict | Count | Min Conf | Median Conf | Mean Conf | Max Conf |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `dirt_makeup` | **Dirt / Makeup!** | 22 | 57.95% | 99.72% | 96.05% | 100.00% |
-| `lesion` | **Actual Skin Lesion!** | 36 | 88.87% | 100.00% | 98.87% | 100.00% |
-
-- **20 / 20** smartphone `IMG_*` photos were classified as **Dirt / Makeup!**
-- **36 / 38** `ISIC_*` photos were classified as **Actual Skin Lesion!**
-- **2 blind-test edge cases** (`ISIC_0025484.jpg` predicted `dirt_makeup` at **58.0%** confidence; `ISIC_0025584.jpg` predicted `dirt_makeup` at **99.7%** confidence) are saved in `runs/blind_test/labeled/` for visual inspection and error analysis.
+- **Calibration:** Overall held-out **ECE = 0.0198** (`98.83%` mean confidence vs. `98.18%` accuracy in the `0.90–1.00` bin).
+- **Edge-Case Insight:** Lowering $\tau$ to `0.35` recovers borderline missed lesion `ISIC_0025484.jpg` ($P(\text{lesion}) = 42.05\%$) with **zero False Positives** (also `0` extra FPs across the 316-image 5-Fold OOF pool). However, `ISIC_0025584.jpg` ($P(\text{lesion}) = 0.28\%$) remains an overconfident False Negative—demonstrating why softmax confidence is never a guarantee of medical safety.
 
 ---
 
 ## Interactive Web Demo (Gradio)
 
-The interactive demo (`python main.py demo`) is built with **Gradio** (`build_demo_interface` in `main.py`) and runs locally at `http://127.0.0.1:7860` (and can also be hosted directly on **Hugging Face Spaces**).
+The interactive demo (`python main.py demo --lesion-threshold 0.35`) runs locally at `http://127.0.0.1:7860` and directly integrates RQ3 via a live **Lesion Safety Threshold $\tau$ slider** alongside probability bars, wipe-test guidance, and the permanent Medical Disclaimer.
 
-### How the Demo Works Under the Hood
+### Live Demo Screenshots
 
-1. **Image Upload:** Accepts drag-and-drop files, clipboard paste, or webcam capture as a `PIL.Image`.
-2. **Preprocessing:** Applies `ImageOps.exif_transpose()` and converts to `RGB` so smartphone photos match training orientation.
-3. **YOLO11 Inference:** Runs `model.predict(source=clean_img, imgsz=224)` using `best.pt`.
-4. **Outputs Displayed:**
-   - **SpotCheck AI Verdict (`gr.Markdown`):** Headline verdict (`Actual Skin Lesion!` or `Dirt / Makeup!`), confidence percentage, and tailored practical guidance.
-   - **Class Probabilities (`gr.Label`):** Normalized softmax probability bars for both classes.
-   - **Run History:** Gradio automatically records recent predictions and latency in the browser so you can compare test photos side by side.
-   - **Medical Disclaimer:** Permanently shown beneath the interface.
-
-### Demo Walkthrough & Live Screenshots
-
-#### 1. Landing Page
-Start the server with `.venv/bin/python main.py demo` and open `http://127.0.0.1:7860`:
-
+#### 1. Landing Page with Safety Threshold $\tau$ Control
 ![SpotCheck AI Gradio Demo Landing Page](docs/demo_home.png)
 
-#### 2. Uploading Skin Spot Photos
-Drag and drop (or upload/paste) any close-up photo — either a suspicious skin spot or a surface smudge — before clicking **Submit**:
+#### 2. Live Predictions (`Dirt / Makeup!` vs. `Actual Skin Lesion!`)
 
-![Uploading a Skin Lesion Photo](docs/demo_upload.png)
+| Dark Makeup / Smudge (`Dirt / Makeup!` 99.7%, $\tau = 0.30$) | Pigmented Skin Lesion (`Actual Skin Lesion!` 98.2%, $\tau = 0.10$) |
+| --- | --- |
+| ![Prediction: Dirt / Makeup! 99.7%](docs/demo_pred_dirt.png) | ![Prediction: Actual Skin Lesion! 98.2%](docs/demo_pred_lesion.png) |
 
-![Uploading a Surface Makeup/Dirt Mark](docs/demo_upload_dirt.png)
-
-#### 3. Live Prediction Examples
-
-- **Dark Makeup / Eyeliner Smudge on Skin → `Dirt / Makeup!` (99.7% confidence, 354 ms):**
-
-![Prediction: Dirt / Makeup! 99.7%](docs/demo_pred_dirt_eyeliner.png)
-
-- **Pigmented Brown Lesion → `Actual Skin Lesion!` (100.0% confidence, 85 ms):**
-
-![Prediction: Actual Skin Lesion! 100.0%](docs/demo_pred_lesion_brown.png)
-
-- **Red / Vascular Skin Lesion → `Actual Skin Lesion!` (97.9% confidence, 61 ms):**
-
-![Prediction: Actual Skin Lesion! 97.9%](docs/demo_pred_lesion_pink.png)
-
-#### 4. Browser Run History (All 4 Live Test Runs)
-Side-by-side comparison of 4 consecutive live demo tests on laptop CPU (inference times between **61 ms** and **354 ms**):
-
-| Run | Sample Type | Verdict | Confidence | Latency |
-| ---: | --- | --- | ---: | ---: |
-| 1 | Dark eyeliner / pencil smudge | **Dirt / Makeup!** | 99.7% | 354 ms |
-| 2 | Pink/red vascular lesion | **Actual Skin Lesion!** | 97.9% | 61 ms |
-| 3 | Light makeup / skin smudge | **Dirt / Makeup!** | 95.7% | 353 ms |
-| 4 | Brown pigmented lesion | **Actual Skin Lesion!** | 100.0% | 85 ms |
-
-![SpotCheck AI Gradio 4-Run History](docs/demo_history_4runs.png)
+#### 3. Browser Run History (21 ms – 332 ms CPU Latency)
+![SpotCheck AI Gradio Run History](docs/demo_history.png)
 
 ---
 
-## Camera Bias & Future Improvements
+## Limitations & Future Improvements
 
-As highlighted in Slide 6 of `Skin Lesions vs. Dirt & Makeup.pdf`, a key real-world challenge is **camera & background bias**:
-- Currently, `lesion` images come from the `ISIC` dermatoscope dataset (`600×450`), while `dirt_makeup` images come from smartphone cameras (`1496×1496` to `5712×4284`).
-- Even with strong HSV/color/flip augmentations, the model can partially rely on lighting or lens characteristics unless both classes share everyday smartphone framing.
-
-**Recommended next steps to make the model even stronger:**
-1. Add smartphone-taken photos of real moles/freckles/bruises to `data/train/lesion/` and `data/val/lesion/` to match the smartphone `dirt_makeup` domain.
-2. Ensure both `IMG_03*.jpeg` and `IMG_20261127_*.jpg` photo sessions are represented proportionally in `val/dirt_makeup/`.
-3. Inspect the 2 blind-test edge cases (`ISIC_0025484.jpg`, `ISIC_0025584.jpg`) and test with tricky look-alikes (dark eyeliner, realistic SFX makeup, shadows).
-4. Push `best.pt` and the Gradio app to **Hugging Face Spaces** for public browser testing.
+1. **Cross-Domain Smartphone Lesion Photos:** Collect ethically consented smartphone photos of real moles/freckles/bruises across varied lighting to match the smartphone `dirt_makeup` domain.
+2. **Skin-Tone Diversity (Fitzpatrick IV–VI):** Expand both classes across darker skin tones and report subgroup recall per Fitzpatrick type.
+3. **Session-Grouped CV & Quality Gating:** Group burst captures by photo session during CV and add pre-inference blur/darkness quality warnings in the Gradio app.
+4. **Deployment:** Publish `best.pt` and the Safety-First Gradio app to **Hugging Face Spaces** with an accompanying Model Card.
