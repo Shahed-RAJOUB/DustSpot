@@ -1,0 +1,15 @@
+# Dataset (original images & any generated dataset caches)
+data/
+
+# Training runs, prepared resized dataset copies, blind-test outputs, and pretrained weights
+runs/
+*.pt
+
+# Python virtual environment & bytecode caches
+.venv/
+__pycache__/
+*.py[cod]
+
+# PyCharm / IDE project files
+.idea/
+skills/
